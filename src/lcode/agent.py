@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Callable
 
 from lcode.context import EnvironmentInfo, SystemPromptBuilder, load_agents_memory
+from lcode.events import RuntimeEvent
+from lcode.model_client import ModelClient, ModelEventKind, ToolCall
 from lcode.models import ModelProfile
-from lcode.sessions import SessionState
+from lcode.sessions import AgentType, SessionState
 from lcode.skills import SkillStore
 from lcode.tools.base import ToolRegistry
 
@@ -16,27 +18,24 @@ class AgentTurnResult:
     output_tokens: int
 
 
-class EchoModelClient:
-    def stream(self, user_input: str) -> Iterable[str]:
-        yield f"Echo: {user_input}"
-
-
 class AgentLoop:
     def __init__(
         self,
         *,
-        model: EchoModelClient,
+        model: ModelClient,
         model_profile: ModelProfile,
         skills: SkillStore,
         tools: ToolRegistry,
+        create_child_session: Callable[[SessionState, AgentType], SessionState] | None = None,
     ) -> None:
         self._model = model
         self._model_profile = model_profile
         self._skills = skills
         self._tools = tools
+        self._create_child_session = create_child_session
 
-    def run_turn(self, *, session: SessionState, user_input: str) -> list[object]:
-        events: list[object] = []
+    def run_turn(self, *, session: SessionState, user_input: str) -> list[RuntimeEvent]:
+        events: list[RuntimeEvent] = []
         events.append(session.event(kind="turn_started", payload={"input": user_input}))
 
         memory = load_agents_memory(session.workspace)
@@ -80,9 +79,14 @@ class AgentLoop:
 
         events.append(session.event(kind="model_started", payload={"model": self._model_profile.name}))
         output_parts: list[str] = []
-        for delta in self._model.stream(user_input):
-            output_parts.append(delta)
-            events.append(session.event(kind="model_delta", payload={"delta": delta}))
+        for model_event in self._model.stream(user_input):
+            if model_event.kind is ModelEventKind.MESSAGE_DELTA:
+                output_parts.append(model_event.delta)
+                events.append(session.event(kind="model_delta", payload={"delta": model_event.delta}))
+            elif model_event.kind is ModelEventKind.TOOL_CALL_READY and model_event.tool_call is not None:
+                events.extend(self._execute_tool_call(session=session, tool_call=model_event.tool_call))
+            elif model_event.kind is ModelEventKind.FAILED:
+                events.append(session.event(kind="error", payload={"message": model_event.error or "model failed"}))
         output = "".join(output_parts)
         output_tokens = len(output.split())
         session.message_history.append({"role": "user", "content": user_input})
@@ -101,3 +105,82 @@ class AgentLoop:
             )
         )
         return events
+
+    def _execute_tool_call(self, *, session: SessionState, tool_call: ToolCall) -> list[RuntimeEvent]:
+        if tool_call.name == "task":
+            return self._execute_task_tool(session=session, tool_call=tool_call)
+
+        events: list[RuntimeEvent] = [
+            session.event(
+                kind="tool_call_started",
+                payload={"call_id": tool_call.call_id, "name": tool_call.name},
+            )
+        ]
+        result = self._tools.call(tool_call.name, tool_call.args)
+        session.tool_history.append(
+            {
+                "call_id": tool_call.call_id,
+                "name": tool_call.name,
+                "ok": result.ok,
+                "content": result.content,
+                "data": result.data,
+                "error": result.error,
+            }
+        )
+        events.append(
+            session.event(
+                kind="tool_call_completed",
+                payload={
+                    "call_id": tool_call.call_id,
+                    "name": tool_call.name,
+                    "ok": result.ok,
+                    "error": result.error,
+                },
+            )
+        )
+        return events
+
+    def _execute_task_tool(self, *, session: SessionState, tool_call: ToolCall) -> list[RuntimeEvent]:
+        if self._create_child_session is None:
+            error = "task tool is not available in this session"
+            session.tool_history.append(
+                {
+                    "call_id": tool_call.call_id,
+                    "name": "task",
+                    "ok": False,
+                    "content": "",
+                    "data": {},
+                    "error": error,
+                }
+            )
+            return [
+                session.event(
+                    kind="tool_call_completed",
+                    payload={"call_id": tool_call.call_id, "name": "task", "ok": False, "error": error},
+                )
+            ]
+
+        requested_agent = AgentType(str(tool_call.args.get("agent_type", AgentType.GENERAL.value)))
+        child = self._create_child_session(session, requested_agent)
+        data = {
+            "task_id": tool_call.call_id,
+            "child_session_id": child.session_id,
+            "agent_type": requested_agent.value,
+            "status": "started",
+            "title": str(tool_call.args.get("title", "")),
+            "prompt": str(tool_call.args.get("prompt", "")),
+        }
+        session.tool_history.append(
+            {
+                "call_id": tool_call.call_id,
+                "name": "task",
+                "ok": True,
+                "content": "",
+                "data": data,
+                "error": None,
+            }
+        )
+        return [
+            session.event(kind="child_session_created", payload=data),
+            session.event(kind="task_started", payload=data),
+        ]

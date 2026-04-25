@@ -4,7 +4,8 @@ from datetime import date
 from pathlib import Path
 from threading import Thread
 
-from lcode.agent import AgentLoop, EchoModelClient
+from lcode.agent import AgentLoop
+from lcode.model_client import EchoModelClient
 from lcode.models import ModelProfile
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
 from lcode.sessions import AgentType, SessionState, SessionStatus, SessionStore
@@ -38,6 +39,10 @@ class ServerRuntime:
             ),
             skills=SkillStore(self.workspace / "skills"),
             tools=self.tools,
+            create_child_session=lambda parent, agent_type: self.sessions.create_child(
+                parent_session_id=parent.session_id,
+                agent_type=agent_type,
+            ),
         )
 
     def handle_command(self, command: AgentCommand) -> None:
@@ -68,7 +73,7 @@ class ServerRuntime:
         session = self.sessions.get(command.session_id or self._root_session().session_id)
         user_input = str(command.payload.get("input", ""))
         for event in self.agent_loop.run_turn(session=session, user_input=user_input):
-            self.bridge.emit_event(event)  # type: ignore[arg-type]
+            self.bridge.emit_event(event)
 
     def _root_session(self) -> SessionState:
         if self.root_session_id is None:

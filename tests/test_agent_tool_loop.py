@@ -1,0 +1,123 @@
+from pathlib import Path
+
+from lcode.agent import AgentLoop
+from lcode.model_client import ModelEvent, ModelEventKind, ScriptedModelClient, ToolCall
+from lcode.models import ModelProfile
+from lcode.sessions import AgentType, SessionStore
+from lcode.skills import SkillStore
+from lcode.tools.base import ToolRegistry
+from lcode.tools.builtin import register_builtin_file_tools
+
+
+def test_agent_loop_executes_tool_call_ready_and_commits_result(tmp_path: Path) -> None:
+    target = tmp_path / "note.txt"
+    target.write_text("hello from file", encoding="utf-8")
+    registry = ToolRegistry()
+    register_builtin_file_tools(registry)
+    store = SessionStore()
+    session = store.create_root(agent_type=AgentType.MAIN, workspace=tmp_path)
+    model = ScriptedModelClient(
+        [
+            ModelEvent(
+                kind=ModelEventKind.TOOL_CALL_READY,
+                tool_call=ToolCall(call_id="call_1", name="read", args={"path": str(target)}),
+            ),
+            ModelEvent(kind=ModelEventKind.MESSAGE_DELTA, delta="Read complete."),
+            ModelEvent(kind=ModelEventKind.COMPLETED),
+        ]
+    )
+    loop = AgentLoop(
+        model=model,
+        model_profile=ModelProfile(name="script", provider="test", provider_model_id="test/script"),
+        skills=SkillStore(tmp_path / "skills"),
+        tools=registry,
+    )
+
+    events = loop.run_turn(session=session, user_input="read note")
+
+    assert [event.kind for event in events if event.kind.startswith("tool_call")] == [
+        "tool_call_started",
+        "tool_call_completed",
+    ]
+    assert session.tool_history == [
+        {
+            "call_id": "call_1",
+            "name": "read",
+            "ok": True,
+            "content": "hello from file",
+            "data": {"path": str(target), "size": len("hello from file")},
+            "error": None,
+        }
+    ]
+    assert session.message_history[-1] == {"role": "assistant", "content": "Read complete."}
+
+
+def test_agent_loop_preserves_tool_result_order_for_multiple_ready_calls(tmp_path: Path) -> None:
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("first", encoding="utf-8")
+    second.write_text("second", encoding="utf-8")
+    registry = ToolRegistry()
+    register_builtin_file_tools(registry)
+    store = SessionStore()
+    session = store.create_root(agent_type=AgentType.MAIN, workspace=tmp_path)
+    model = ScriptedModelClient(
+        [
+            ModelEvent(
+                kind=ModelEventKind.TOOL_CALL_READY,
+                tool_call=ToolCall(call_id="call_1", name="read", args={"path": str(first)}),
+            ),
+            ModelEvent(
+                kind=ModelEventKind.TOOL_CALL_READY,
+                tool_call=ToolCall(call_id="call_2", name="read", args={"path": str(second)}),
+            ),
+            ModelEvent(kind=ModelEventKind.MESSAGE_DELTA, delta="Done."),
+        ]
+    )
+    loop = AgentLoop(
+        model=model,
+        model_profile=ModelProfile(name="script", provider="test", provider_model_id="test/script"),
+        skills=SkillStore(tmp_path / "skills"),
+        tools=registry,
+    )
+
+    loop.run_turn(session=session, user_input="read both")
+
+    assert [entry["call_id"] for entry in session.tool_history] == ["call_1", "call_2"]
+    assert [entry["content"] for entry in session.tool_history] == ["first", "second"]
+
+
+def test_agent_loop_task_tool_creates_child_session(tmp_path: Path) -> None:
+    registry = ToolRegistry()
+    store = SessionStore()
+    session = store.create_root(agent_type=AgentType.MAIN, workspace=tmp_path)
+    model = ScriptedModelClient(
+        [
+            ModelEvent(
+                kind=ModelEventKind.TOOL_CALL_READY,
+                tool_call=ToolCall(
+                    call_id="task_1",
+                    name="task",
+                    args={"agent_type": "explore", "prompt": "inspect files", "title": "Explore"},
+                ),
+            ),
+        ]
+    )
+    loop = AgentLoop(
+        model=model,
+        model_profile=ModelProfile(name="script", provider="test", provider_model_id="test/script"),
+        skills=SkillStore(tmp_path / "skills"),
+        tools=registry,
+        create_child_session=lambda parent, agent_type: store.create_child(
+            parent_session_id=parent.session_id,
+            agent_type=agent_type,
+        ),
+    )
+
+    events = loop.run_turn(session=session, user_input="delegate")
+
+    child_events = [event for event in events if event.kind in {"child_session_created", "task_started"}]
+    assert [event.kind for event in child_events] == ["child_session_created", "task_started"]
+    assert store.children_of(session.session_id)
+    assert session.tool_history[0]["name"] == "task"
+    assert session.tool_history[0]["data"]["child_session_id"] == store.children_of(session.session_id)[0]
