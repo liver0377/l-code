@@ -8,6 +8,7 @@ from textual.widgets import Footer, Header, Input, RichLog, Static, Tree
 
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
 from lcode.service.runtime import ThreadedServerRuntime
+from lcode.tui.state import TuiSessionState
 
 
 class LCodeApp(App[None]):  # type: ignore[misc]
@@ -60,6 +61,8 @@ class LCodeApp(App[None]):  # type: ignore[misc]
             otlp_endpoint=otlp_endpoint,
         )
         self.root_session_id: str | None = None
+        self.session_state = TuiSessionState()
+        self._tree_labels: set[str] = set()
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -106,15 +109,30 @@ class LCodeApp(App[None]):  # type: ignore[misc]
         transcript = self.query_one("#transcript", RichLog)
         sessions = self.query_one("#sessions", Tree[str])
         while event := self.bridge.receive_event_nowait():
+            self.session_state.apply(event)
             if event.kind == "session_created":
                 self.root_session_id = event.session_id
-                sessions.root.add_leaf(f"main {event.session_id}")
+                self._add_session_leaf(sessions, f"main {event.session_id}")
+            elif event.kind == "child_session_created":
+                child_session_id = str(event.payload["child_session_id"])
+                agent_type = str(event.payload.get("agent_type", "general"))
+                title = str(event.payload.get("title") or agent_type)
+                self._add_session_leaf(sessions, f"{agent_type} {title} {child_session_id}")
+                transcript.write(f"[dim]child session started: {title}[/]")
             elif event.kind == "model_delta":
                 transcript.write(f"[bold green]Agent:[/] {event.payload['delta']}")
+            elif event.kind == "task_completed":
+                transcript.write(f"[dim]task completed: {event.payload.get('summary', '')}[/]")
             elif event.kind == "error":
                 transcript.write(f"[bold red]Error:[/] {event.payload['message']}")
             elif event.kind.endswith("completed"):
                 transcript.write(f"[dim]{event.kind}[/]")
+
+    def _add_session_leaf(self, sessions: Tree[str], label: str) -> None:
+        if label in self._tree_labels:
+            return
+        sessions.root.add_leaf(label)
+        self._tree_labels.add(label)
 
 
 def run_tui(
