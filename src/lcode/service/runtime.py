@@ -17,6 +17,7 @@ from lcode.tools.builtin import (
     register_builtin_file_tools,
     register_builtin_process_tools,
     register_builtin_skill_tools,
+    register_builtin_task_tool,
 )
 from lcode.tracing import TraceManager, TraceSpan
 
@@ -47,6 +48,7 @@ class ServerRuntime:
         register_builtin_file_tools(self.tools)
         register_builtin_process_tools(self.tools)
         register_builtin_skill_tools(self.tools, skill_root=self.workspace / "skills")
+        register_builtin_task_tool(self.tools)
         self.agent_loop = AgentLoop(
             model=model or create_model_client(provider_model_id=provider_model_id),
             model_profile=ModelProfile(

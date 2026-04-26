@@ -93,6 +93,29 @@ def register_builtin_skill_tools(registry: ToolRegistry, *, skill_root: str | Pa
     )
 
 
+def register_builtin_task_tool(registry: ToolRegistry) -> None:
+    registry.register(
+        ToolDefinition(
+            name="task",
+            description="Start a background child agent session for delegated work.",
+            input_schema={
+                "type": "object",
+                "required": ["agent_type", "prompt"],
+                "properties": {
+                    "agent_type": {"type": "string", "enum": ["explore", "general"]},
+                    "prompt": {"type": "string"},
+                    "title": {"type": "string"},
+                    "context_refs": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+            output_schema={"type": "object"},
+            effect=ToolEffect.SIDE_EFFECT,
+            available_to=("main", "general"),
+        ),
+        _task_placeholder,
+    )
+
+
 def _read(args: dict[str, Any]) -> ToolResult:
     path = Path(str(args["path"]))
     content = path.read_text(encoding="utf-8")
@@ -196,3 +219,8 @@ def _skill(args: dict[str, Any], *, store: SkillStore) -> ToolResult:
             },
         )
     return ToolResult(ok=False, error=f"Unknown skill action: {action}")
+
+
+def _task_placeholder(args: dict[str, Any]) -> ToolResult:
+    _ = args
+    return ToolResult(ok=False, error="task is handled by AgentLoop")

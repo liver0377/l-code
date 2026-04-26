@@ -5,6 +5,7 @@ from lcode.tools.builtin import (
     register_builtin_file_tools,
     register_builtin_process_tools,
     register_builtin_skill_tools,
+    register_builtin_task_tool,
 )
 
 
@@ -72,3 +73,14 @@ def test_skill_tool_lists_and_loads_skill(tmp_path: Path) -> None:
     assert loaded.data["name"] == "planner"
     assert "# Planner" in loaded.content
     assert loaded.data["files_preview"] == ["SKILL.md", "notes.txt"]
+
+
+def test_task_tool_is_registered_for_model_schema() -> None:
+    registry = ToolRegistry()
+    register_builtin_task_tool(registry)
+
+    definition = registry.definition("task")
+
+    assert definition.effect is ToolEffect.SIDE_EFFECT
+    assert "agent_type" in definition.input_schema["properties"]
+    assert "prompt" in definition.input_schema["required"]
