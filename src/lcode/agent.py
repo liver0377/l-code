@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+from lcode.compaction import CompactionPolicy, build_compaction_summary
 from lcode.context import EnvironmentInfo, SystemPromptBuilder, load_agents_memory
 from lcode.events import RuntimeEvent
 from lcode.model_client import ModelClient, ModelEventKind, ToolCall
@@ -27,16 +28,19 @@ class AgentLoop:
         skills: SkillStore,
         tools: ToolRegistry,
         create_child_session: Callable[[SessionState, AgentType], SessionState] | None = None,
+        compaction_policy: CompactionPolicy | None = None,
     ) -> None:
         self._model = model
         self._model_profile = model_profile
         self._skills = skills
         self._tools = tools
         self._create_child_session = create_child_session
+        self._compaction_policy = compaction_policy or CompactionPolicy()
 
     def run_turn(self, *, session: SessionState, user_input: str) -> list[RuntimeEvent]:
         events: list[RuntimeEvent] = []
         events.append(session.event(kind="turn_started", payload={"input": user_input}))
+        events.extend(self._maybe_compact(session))
 
         memory = load_agents_memory(session.workspace)
         events.append(
@@ -102,6 +106,38 @@ class AgentLoop:
             session.event(
                 kind="turn_completed",
                 payload={"output": output, "output_tokens": output_tokens},
+            )
+        )
+        return events
+
+    def _maybe_compact(self, session: SessionState) -> list[RuntimeEvent]:
+        last_output_tokens = int(session.runtime_state.get("last_turn_output_tokens", 0))
+        context_estimate = _estimate_history_tokens(session.message_history)
+        if not self._compaction_policy.should_compact(
+            current_context_estimate_tokens=context_estimate,
+            last_turn_output_tokens=last_output_tokens,
+            model_context_window=self._model_profile.context_window,
+        ):
+            return []
+
+        payload = {
+            "trigger_reason": "last_turn_output_tokens",
+            "last_turn_output_tokens": last_output_tokens,
+            "before_tokens_estimate": context_estimate,
+        }
+        events = [session.event(kind="compaction_requested", payload=payload)]
+        if self._create_child_session is not None:
+            child = self._create_child_session(session, AgentType.COMPACTION)
+            payload["child_session_id"] = child.session_id
+            events.append(session.event(kind="child_session_created", payload=payload))
+        events.append(session.event(kind="compaction_started", payload=payload))
+        summary = build_compaction_summary(session.message_history)
+        session.context["compaction_summary"] = summary
+        session.message_history.clear()
+        events.append(
+            session.event(
+                kind="compaction_completed",
+                payload={**payload, "after_tokens_estimate": len(summary["summary"].split())},
             )
         )
         return events
@@ -184,3 +220,7 @@ class AgentLoop:
             session.event(kind="child_session_created", payload=data),
             session.event(kind="task_started", payload=data),
         ]
+
+
+def _estimate_history_tokens(message_history: list[dict[str, object]]) -> int:
+    return sum(len(str(message.get("content", "")).split()) for message in message_history)
