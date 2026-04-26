@@ -196,3 +196,23 @@ def test_agent_loop_task_tool_creates_child_session(tmp_path: Path) -> None:
     assert store.children_of(session.session_id)
     assert session.tool_history[0]["name"] == "task"
     assert session.tool_history[0]["data"]["child_session_id"] == store.children_of(session.session_id)[0]
+
+
+def test_agent_loop_loads_role_definition_from_prompt_file(tmp_path: Path) -> None:
+    prompt_dir = tmp_path / "prompts" / "agents"
+    prompt_dir.mkdir(parents=True)
+    (prompt_dir / "main.txt").write_text("Persistent main role.", encoding="utf-8")
+    registry = ToolRegistry()
+    store = SessionStore()
+    session = store.create_root(agent_type=AgentType.MAIN, workspace=tmp_path)
+    model = ScriptedModelClient([ModelEvent(kind=ModelEventKind.MESSAGE_DELTA, delta="ok")])
+    loop = AgentLoop(
+        model=model,
+        model_profile=ModelProfile(name="script", provider="test", provider_model_id="test/script"),
+        skills=SkillStore(tmp_path / "skills"),
+        tools=registry,
+    )
+
+    loop.run_turn(session=session, user_input="hello")
+
+    assert "Persistent main role." in session.context["system_prompt"]

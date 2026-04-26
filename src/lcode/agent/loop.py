@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from lcode.context import EnvironmentInfo, SystemPromptBuilder, load_agents_memory
+from lcode.context import EnvironmentInfo, SystemPromptBuilder, load_agents_memory, load_role_definition
 from lcode.context.compaction import CompactionPolicy, build_compaction_summary
 from lcode.events import RuntimeEvent
 from lcode.models import ModelProfile
@@ -73,9 +73,14 @@ class AgentLoop:
             workspace_root=session.workspace,
             current_date=session.runtime_state.get("current_date", "1970-01-01"),
         )
+        role_definition = load_role_definition(
+            session.workspace,
+            agent_type=session.agent_type.value,
+            fallback=f"You are the {session.agent_type.value} agent.",
+        )
         prompt = SystemPromptBuilder(
             base_prompt="You are L-code, a local code agent.",
-            role_definition=f"You are the {session.agent_type.value} agent.",
+            role_definition=role_definition.content,
             environment=environment,
             tool_descriptions=[
                 f"{tool.name}: {tool.description}" for tool in self._tools.list_tools(session.agent_type.value)
