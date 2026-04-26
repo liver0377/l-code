@@ -6,7 +6,7 @@ from lcode.models import ModelProfile
 from lcode.models.client import ModelEvent, ModelEventKind, ScriptedModelClient, ToolCall
 from lcode.skills import SkillStore
 from lcode.tools.base import ToolRegistry
-from lcode.tools.builtin import register_builtin_file_tools
+from lcode.tools.builtin import register_builtin_file_tools, register_builtin_process_tools
 
 
 def test_agent_loop_executes_tool_call_ready_and_commits_result(tmp_path: Path) -> None:
@@ -35,7 +35,7 @@ def test_agent_loop_executes_tool_call_ready_and_commits_result(tmp_path: Path) 
 
     events = loop.run_turn(session=session, user_input="read note")
 
-    assert [event.kind for event in events if event.kind.startswith("tool_call")] == [
+    assert [event.kind for event in events if event.kind in {"tool_call_started", "tool_call_completed"}] == [
         "tool_call_started",
         "tool_call_completed",
     ]
@@ -117,7 +117,9 @@ def test_agent_loop_batches_consecutive_readonly_tool_starts(tmp_path: Path) -> 
     )
 
     events = loop.run_turn(session=session, user_input="read both")
-    tool_events = [event.kind for event in events if event.kind.startswith("tool_call")]
+    tool_events = [
+        event.kind for event in events if event.kind in {"tool_call_started", "tool_call_completed"}
+    ]
 
     assert tool_events == [
         "tool_call_started",
@@ -125,6 +127,39 @@ def test_agent_loop_batches_consecutive_readonly_tool_starts(tmp_path: Path) -> 
         "tool_call_completed",
         "tool_call_completed",
     ]
+
+
+def test_agent_loop_emits_tool_call_output_for_tool_content(tmp_path: Path) -> None:
+    registry = ToolRegistry()
+    register_builtin_process_tools(registry)
+    store = SessionStore()
+    session = store.create_root(agent_type=AgentType.MAIN, workspace=tmp_path)
+    model = ScriptedModelClient(
+        [
+            ModelEvent(
+                kind=ModelEventKind.TOOL_CALL_READY,
+                tool_call=ToolCall(
+                    call_id="bash_1",
+                    name="bash",
+                    args={"cmd": "printf hello", "cwd": str(tmp_path)},
+                ),
+            ),
+        ]
+    )
+    loop = AgentLoop(
+        model=model,
+        model_profile=ModelProfile(name="script", provider="test", provider_model_id="test/script"),
+        skills=SkillStore(tmp_path / "skills"),
+        tools=registry,
+    )
+
+    events = loop.run_turn(session=session, user_input="run bash")
+    output_events = [event for event in events if event.kind == "tool_call_output"]
+
+    assert output_events
+    assert output_events[0].payload["call_id"] == "bash_1"
+    assert output_events[0].payload["stream"] == "stdout"
+    assert output_events[0].payload["chunk"] == "hello"
 
 
 def test_agent_loop_task_tool_creates_child_session(tmp_path: Path) -> None:

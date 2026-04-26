@@ -152,7 +152,7 @@ class AgentLoop:
                     )
                 )
             for tool_call in batch_calls:
-                events.append(self._execute_regular_tool_result(session=session, tool_call=tool_call))
+                events.extend(self._execute_regular_tool_result(session=session, tool_call=tool_call))
         return events
 
     def _tool_effect(self, tool_name: str) -> ToolEffect:
@@ -203,10 +203,10 @@ class AgentLoop:
             )
         ]
         result = self._tools.call(tool_call.name, tool_call.args)
-        events.append(self._record_tool_result(session=session, tool_call=tool_call, result=result))
+        events.extend(self._record_tool_result(session=session, tool_call=tool_call, result=result))
         return events
 
-    def _execute_regular_tool_result(self, *, session: SessionState, tool_call: ToolCall) -> RuntimeEvent:
+    def _execute_regular_tool_result(self, *, session: SessionState, tool_call: ToolCall) -> list[RuntimeEvent]:
         result = self._tools.call(tool_call.name, tool_call.args)
         return self._record_tool_result(session=session, tool_call=tool_call, result=result)
 
@@ -216,7 +216,7 @@ class AgentLoop:
         session: SessionState,
         tool_call: ToolCall,
         result: ToolResult,
-    ) -> RuntimeEvent:
+    ) -> list[RuntimeEvent]:
         session.tool_history.append(
             {
                 "call_id": tool_call.call_id,
@@ -227,15 +227,44 @@ class AgentLoop:
                 "error": result.error,
             }
         )
-        return session.event(
-            kind="tool_call_completed",
-            payload={
-                "call_id": tool_call.call_id,
-                "name": tool_call.name,
-                "ok": result.ok,
-                "error": result.error,
-            },
+        events: list[RuntimeEvent] = []
+        if result.content:
+            events.append(
+                session.event(
+                    kind="tool_call_output",
+                    payload={
+                        "call_id": tool_call.call_id,
+                        "name": tool_call.name,
+                        "stream": "stdout",
+                        "chunk": result.content,
+                    },
+                )
+            )
+        stderr = result.data.get("stderr")
+        if stderr:
+            events.append(
+                session.event(
+                    kind="tool_call_output",
+                    payload={
+                        "call_id": tool_call.call_id,
+                        "name": tool_call.name,
+                        "stream": "stderr",
+                        "chunk": str(stderr),
+                    },
+                )
+            )
+        events.append(
+            session.event(
+                kind="tool_call_completed",
+                payload={
+                    "call_id": tool_call.call_id,
+                    "name": tool_call.name,
+                    "ok": result.ok,
+                    "error": result.error,
+                },
+            )
         )
+        return events
 
     def _execute_task_tool(self, *, session: SessionState, tool_call: ToolCall) -> list[RuntimeEvent]:
         if self._start_task is None and self._create_child_session is None:
