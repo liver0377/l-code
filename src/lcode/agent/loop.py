@@ -93,7 +93,7 @@ class AgentLoop:
         events.append(session.event(kind="model_started", payload={"model": self._model_profile.name}))
         output_parts: list[str] = []
         pending_tool_calls: list[ToolCall] = []
-        for model_event in self._model.stream(user_input):
+        for model_event in self._model.stream(user_input, tools=self._tool_schemas(session)):
             if model_event.kind is ModelEventKind.MESSAGE_DELTA:
                 events.extend(self._flush_tool_calls(session=session, tool_calls=pending_tool_calls))
                 pending_tool_calls.clear()
@@ -164,6 +164,19 @@ class AgentLoop:
         if tool_name == "task":
             return ToolEffect.SIDE_EFFECT
         return self._tools.definition(tool_name).effect
+
+    def _tool_schemas(self, session: SessionState) -> list[dict[str, object]]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.input_schema,
+                },
+            }
+            for tool in self._tools.list_tools(session.agent_type.value)
+        ]
 
     def _maybe_compact(self, session: SessionState) -> list[RuntimeEvent]:
         last_output_tokens = int(session.runtime_state.get("last_turn_output_tokens", 0))
