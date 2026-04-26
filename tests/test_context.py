@@ -45,6 +45,48 @@ def test_system_prompt_includes_environment_tools_memory_and_skill_index(tmp_pat
     assert "Plan work" in prompt
 
 
+def test_system_prompt_includes_compaction_summary_when_provided(tmp_path: Path) -> None:
+    env = EnvironmentInfo.from_runtime(
+        model=ModelProfile(name="echo", provider="local", provider_model_id="local/echo"),
+        working_directory=tmp_path,
+        workspace_root=tmp_path,
+        current_date="2026-04-26",
+    )
+
+    prompt = SystemPromptBuilder(
+        base_prompt="Base",
+        role_definition="Role",
+        environment=env,
+        tool_descriptions=[],
+        agents_memory="",
+        visible_skills=[],
+        compaction_summary="prior conversation summary",
+    ).build()
+
+    assert "compaction summary" in prompt
+    assert "prior conversation summary" in prompt
+
+
+def test_system_prompt_omits_compaction_summary_when_empty(tmp_path: Path) -> None:
+    env = EnvironmentInfo.from_runtime(
+        model=ModelProfile(name="echo", provider="local", provider_model_id="local/echo"),
+        working_directory=tmp_path,
+        workspace_root=tmp_path,
+        current_date="2026-04-26",
+    )
+
+    prompt = SystemPromptBuilder(
+        base_prompt="Base",
+        role_definition="Role",
+        environment=env,
+        tool_descriptions=[],
+        agents_memory="",
+        visible_skills=[],
+    ).build()
+
+    assert "compaction summary" not in prompt
+
+
 def test_role_definition_loads_agent_prompt_file(tmp_path: Path) -> None:
     prompt_dir = tmp_path / "prompts" / "agents"
     prompt_dir.mkdir(parents=True)

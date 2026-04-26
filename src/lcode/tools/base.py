@@ -11,7 +11,14 @@ class ToolEffect(str, Enum):
     SIDE_EFFECT = "side_effect"
 
 
-ToolHandler = Callable[[dict[str, Any]], "ToolResult"]
+@dataclass(frozen=True, slots=True)
+class ToolContext:
+    session_id: str
+    agent_type: str
+    workspace_root: str
+
+
+ToolHandler = Callable[[dict[str, Any], ToolContext | None], "ToolResult"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,12 +59,12 @@ class ToolRegistry:
             return definitions
         return [tool for tool in definitions if agent_type in tool.available_to]
 
-    def call(self, name: str, args: dict[str, Any]) -> ToolResult:
+    def call(self, name: str, args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
         try:
             handler = self._handlers[name]
         except KeyError as exc:
             raise KeyError(f"Unknown tool: {name}") from exc
         try:
-            return handler(args)
+            return handler(args, tool_context)
         except OSError as exc:
             return ToolResult(ok=False, error=str(exc), data={"error_type": type(exc).__name__})

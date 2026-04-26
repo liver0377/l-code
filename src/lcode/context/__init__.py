@@ -6,7 +6,7 @@ from lcode.context.builder import (
     load_agents_memory,
     load_role_definition,
 )
-from lcode.context.compaction import CompactionPolicy, build_compaction_summary
+from lcode.context.compaction import CompactionPolicy, build_compaction_summary, prune_tool_outputs
 
 __all__ = [
     "AgentsMemory",
@@ -17,4 +17,5 @@ __all__ = [
     "build_compaction_summary",
     "load_agents_memory",
     "load_role_definition",
+    "prune_tool_outputs",
 ]

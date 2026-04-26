@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from lcode.tools.base import ToolEffect, ToolRegistry
+from lcode.tools.base import ToolContext, ToolDefinition, ToolEffect, ToolRegistry, ToolResult
 from lcode.tools.builtin import (
     register_builtin_file_tools,
     register_builtin_process_tools,
@@ -84,3 +84,69 @@ def test_task_tool_is_registered_for_model_schema() -> None:
     assert definition.effect is ToolEffect.SIDE_EFFECT
     assert "agent_type" in definition.input_schema["properties"]
     assert "prompt" in definition.input_schema["required"]
+
+
+def test_all_builtin_tools_have_properties_in_schema(tmp_path: Path) -> None:
+    registry = ToolRegistry()
+    register_builtin_file_tools(registry)
+    register_builtin_process_tools(registry)
+    register_builtin_skill_tools(registry, skill_root=tmp_path / "skills")
+    register_builtin_task_tool(registry)
+
+    for tool in registry.list_tools():
+        assert "properties" in tool.input_schema, f"tool '{tool.name}' is missing 'properties' in input_schema"
+        for required_param in tool.input_schema.get("required", []):
+            assert required_param in tool.input_schema["properties"], (
+                f"tool '{tool.name}' required param '{required_param}' missing from properties"
+            )
+
+
+def test_tool_registry_filters_by_agent_type() -> None:
+    registry = ToolRegistry()
+    register_builtin_file_tools(registry)
+    register_builtin_process_tools(registry)
+    register_builtin_skill_tools(registry, skill_root="/tmp/skills")
+    register_builtin_task_tool(registry)
+
+    main_tools = {t.name for t in registry.list_tools("main")}
+    explore_tools = {t.name for t in registry.list_tools("explore")}
+    compaction_tools = {t.name for t in registry.list_tools("compaction")}
+
+    assert "edit" in main_tools
+    assert "write" in main_tools
+    assert "task" in main_tools
+    assert "edit" not in explore_tools
+    assert "write" not in explore_tools
+    assert "task" not in explore_tools
+    assert "read" in explore_tools
+    assert "bash" in explore_tools
+    assert len(compaction_tools) == 0
+
+
+def test_tool_registry_passes_tool_context_to_handler() -> None:
+    registry = ToolRegistry()
+    seen: list[ToolContext | None] = []
+
+    def handler(args: dict[str, object], tool_context: ToolContext | None = None) -> ToolResult:
+        seen.append(tool_context)
+        return ToolResult(ok=True, data={"args": args})
+
+    registry.register(
+        ToolDefinition(
+            name="capture",
+            description="Capture tool context.",
+            input_schema={"type": "object"},
+            output_schema={"type": "object"},
+            effect=ToolEffect.READONLY,
+        ),
+        handler,
+    )
+
+    result = registry.call(
+        "capture",
+        {"value": 1},
+        tool_context=ToolContext(session_id="sess_1", agent_type="main", workspace_root="/repo"),
+    )
+
+    assert result.ok
+    assert seen == [ToolContext(session_id="sess_1", agent_type="main", workspace_root="/repo")]

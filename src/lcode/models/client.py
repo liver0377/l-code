@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -35,9 +36,10 @@ class ModelEvent:
 class ModelClient(Protocol):
     def stream(
         self,
-        user_input: str,
+        messages: list[dict[str, Any]],
         *,
         tools: list[dict[str, Any]] | None = None,
+        system_prompt: str | None = None,
     ) -> Iterable[ModelEvent]:
         raise NotImplementedError
 
@@ -45,27 +47,49 @@ class ModelClient(Protocol):
 class EchoModelClient:
     def stream(
         self,
-        user_input: str,
+        messages: list[dict[str, Any]],
         *,
         tools: list[dict[str, Any]] | None = None,
+        system_prompt: str | None = None,
     ) -> Iterable[ModelEvent]:
-        _ = tools
-        yield ModelEvent(kind=ModelEventKind.MESSAGE_DELTA, delta=f"Echo: {user_input}")
+        _ = tools, system_prompt
+        last_user = next(
+            (
+                str(m["content"])
+                for m in reversed(messages)
+                if m.get("role") == "user" and m.get("content")
+            ),
+            "",
+        )
+        yield ModelEvent(kind=ModelEventKind.MESSAGE_DELTA, delta=f"Echo: {last_user}")
         yield ModelEvent(kind=ModelEventKind.COMPLETED)
 
 
 class ScriptedModelClient:
-    def __init__(self, events: Iterable[ModelEvent]) -> None:
-        self._events = list(events)
+    def __init__(
+        self,
+        events: Iterable[Any],
+    ) -> None:
+        items: list[Any] = list(events)
+        turns: list[list[ModelEvent]]
+        if items and isinstance(items[0], (list, tuple)):
+            turns = [list(turn) for turn in items]
+        elif items:
+            turns = [[event for event in items if isinstance(event, ModelEvent)]]
+        else:
+            turns = []
+        self._turns: deque[list[ModelEvent]] = deque(turns)
 
     def stream(
         self,
-        user_input: str,
+        messages: list[dict[str, Any]],
         *,
         tools: list[dict[str, Any]] | None = None,
+        system_prompt: str | None = None,
     ) -> Iterable[ModelEvent]:
-        _ = user_input, tools
-        yield from self._events
+        _ = messages, tools, system_prompt
+        events = self._turns.popleft() if self._turns else []
+        yield from events
 
 
 CompletionStream = Callable[..., Iterable[object]]
@@ -83,23 +107,26 @@ class LiteLLMModelClient:
 
     def stream(
         self,
-        user_input: str,
+        messages: list[dict[str, Any]],
         *,
         tools: list[dict[str, Any]] | None = None,
+        system_prompt: str | None = None,
     ) -> Iterable[ModelEvent]:
         stream = self._completion_stream or _litellm_completion_stream
+        full_messages: list[dict[str, Any]] = []
+        if system_prompt:
+            full_messages.append({"role": "system", "content": system_prompt})
+        full_messages.extend(messages)
         kwargs: dict[str, object] = {
             "model": self.provider_model_id,
-            "messages": [{"role": "user", "content": user_input}],
+            "messages": full_messages,
             "stream": True,
         }
         if tools:
             kwargs["tools"] = tools
         tool_calls: dict[int, dict[str, str]] = {}
         for chunk in stream(**kwargs):
-            event = _chunk_to_event(chunk, tool_calls=tool_calls)
-            if event is not None:
-                yield event
+            yield from _chunk_to_events(chunk, tool_calls=tool_calls)
 
 
 def create_model_client(*, provider_model_id: str) -> ModelClient:
@@ -115,13 +142,13 @@ def _litellm_completion_stream(**kwargs: object) -> Iterable[object]:
     yield from response
 
 
-def _chunk_to_event(chunk: object, *, tool_calls: dict[int, dict[str, str]]) -> ModelEvent | None:
+def _chunk_to_events(chunk: object, *, tool_calls: dict[int, dict[str, str]]) -> Iterable[ModelEvent]:
     if isinstance(chunk, dict):
         choices = chunk.get("choices", [])
     else:
         choices = getattr(chunk, "choices", [])
     if not choices:
-        return None
+        return []
     choice = choices[0]
     if isinstance(choice, dict):
         finish_reason = choice.get("finish_reason")
@@ -136,12 +163,12 @@ def _chunk_to_event(chunk: object, *, tool_calls: dict[int, dict[str, str]]) -> 
     if tool_call_deltas:
         _accumulate_tool_calls(tool_calls, tool_call_deltas)
     if content:
-        return ModelEvent(kind=ModelEventKind.MESSAGE_DELTA, delta=str(content))
+        return [ModelEvent(kind=ModelEventKind.MESSAGE_DELTA, delta=str(content))]
     if finish_reason == "tool_calls":
-        return _ready_tool_call(tool_calls)
+        return _ready_tool_calls(tool_calls)
     if finish_reason:
-        return ModelEvent(kind=ModelEventKind.COMPLETED)
-    return None
+        return [ModelEvent(kind=ModelEventKind.COMPLETED)]
+    return []
 
 
 def _accumulate_tool_calls(
@@ -170,17 +197,23 @@ def _accumulate_tool_calls(
             current["arguments"] += str(arguments)
 
 
-def _ready_tool_call(tool_calls: dict[int, dict[str, str]]) -> ModelEvent | None:
+def _ready_tool_calls(tool_calls: dict[int, dict[str, str]]) -> list[ModelEvent]:
     if not tool_calls:
-        return None
-    first = tool_calls[sorted(tool_calls)[0]]
-    try:
-        args = json.loads(first["arguments"] or "{}")
-    except json.JSONDecodeError as exc:
-        return ModelEvent(kind=ModelEventKind.FAILED, error=f"Invalid tool arguments: {exc}")
-    if not isinstance(args, dict):
-        return ModelEvent(kind=ModelEventKind.FAILED, error="Tool arguments must decode to an object")
-    return ModelEvent(
-        kind=ModelEventKind.TOOL_CALL_READY,
-        tool_call=ToolCall(call_id=first["id"], name=first["name"], args=args),
-    )
+        return []
+    events: list[ModelEvent] = []
+    for index in sorted(tool_calls):
+        ready = tool_calls[index]
+        try:
+            args = json.loads(ready["arguments"] or "{}")
+        except json.JSONDecodeError as exc:
+            return [ModelEvent(kind=ModelEventKind.FAILED, error=f"Invalid tool arguments: {exc}")]
+        if not isinstance(args, dict):
+            return [ModelEvent(kind=ModelEventKind.FAILED, error="Tool arguments must decode to an object")]
+        events.append(
+            ModelEvent(
+                kind=ModelEventKind.TOOL_CALL_READY,
+                tool_call=ToolCall(call_id=ready["id"], name=ready["name"], args=args),
+            )
+        )
+    tool_calls.clear()
+    return events

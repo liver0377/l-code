@@ -59,14 +59,22 @@ class SubAgentManager:
         self._pending.append(PendingTask(parent_session=parent_session, child_session=child, data=data))
         return started
 
+    def has_pending(self) -> bool:
+        return bool(self._pending)
+
+    def pop_next(self) -> PendingTask | None:
+        if not self._pending:
+            return None
+        return self._pending.popleft()
+
     def run_pending(self) -> list[RuntimeEvent]:
         events: list[RuntimeEvent] = []
         while self._pending:
             task = self._pending.popleft()
-            events.extend(self._complete_task(task))
+            events.extend(self._synth_complete(task))
         return events
 
-    def _complete_task(self, task: PendingTask) -> list[RuntimeEvent]:
+    def _synth_complete(self, task: PendingTask) -> list[RuntimeEvent]:
         child = task.child_session
         prompt = task.data["prompt"]
         summary = f"Completed {task.data['agent_type']} task: {prompt}"

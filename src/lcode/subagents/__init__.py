@@ -1,3 +1,3 @@
-from lcode.subagents.manager import StartedTask, SubAgentManager
+from lcode.subagents.manager import PendingTask, StartedTask, SubAgentManager
 
-__all__ = ["StartedTask", "SubAgentManager"]
+__all__ = ["PendingTask", "StartedTask", "SubAgentManager"]

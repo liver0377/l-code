@@ -80,6 +80,7 @@ class SystemPromptBuilder:
     tool_descriptions: list[str]
     agents_memory: str
     visible_skills: list[SkillIndexEntry]
+    compaction_summary: str = ""
 
     def build(self) -> str:
         sections = [
@@ -89,6 +90,7 @@ class SystemPromptBuilder:
             ("tool descriptions", "\n".join(self.tool_descriptions)),
             ("AGENTS.md memory", self.agents_memory),
             ("visible skills index", self._render_skills()),
+            ("compaction summary", self.compaction_summary),
         ]
         rendered = [
             f"## {title}\n{body.strip()}"

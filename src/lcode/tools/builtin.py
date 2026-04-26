@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from lcode.skills import SkillStore
-from lcode.tools.base import ToolDefinition, ToolEffect, ToolRegistry, ToolResult
+from lcode.tools.base import ToolContext, ToolDefinition, ToolEffect, ToolRegistry, ToolResult
 
 
 def register_builtin_file_tools(registry: ToolRegistry) -> None:
@@ -14,7 +14,13 @@ def register_builtin_file_tools(registry: ToolRegistry) -> None:
         ToolDefinition(
             name="read",
             description="Read a UTF-8 text file.",
-            input_schema={"type": "object", "required": ["path"]},
+            input_schema={
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "path": {"type": "string", "description": "Path to the file to read."},
+                },
+            },
             output_schema={"type": "object"},
             effect=ToolEffect.READONLY,
         ),
@@ -24,7 +30,14 @@ def register_builtin_file_tools(registry: ToolRegistry) -> None:
         ToolDefinition(
             name="glob",
             description="Find filesystem paths matching a glob pattern.",
-            input_schema={"type": "object", "required": ["pattern"]},
+            input_schema={
+                "type": "object",
+                "required": ["pattern"],
+                "properties": {
+                    "pattern": {"type": "string", "description": "Glob pattern to match (e.g. '**/*.py')."},
+                    "path": {"type": "string", "description": "Root directory to search from (default: current directory)."},
+                },
+            },
             output_schema={"type": "object"},
             effect=ToolEffect.READONLY,
         ),
@@ -34,7 +47,14 @@ def register_builtin_file_tools(registry: ToolRegistry) -> None:
         ToolDefinition(
             name="grep",
             description="Search UTF-8 text files with a regular expression.",
-            input_schema={"type": "object", "required": ["pattern", "path"]},
+            input_schema={
+                "type": "object",
+                "required": ["pattern", "path"],
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regular expression to search for."},
+                    "path": {"type": "string", "description": "File or directory to search."},
+                },
+            },
             output_schema={"type": "object"},
             effect=ToolEffect.READONLY,
         ),
@@ -44,9 +64,18 @@ def register_builtin_file_tools(registry: ToolRegistry) -> None:
         ToolDefinition(
             name="edit",
             description="Replace exact text in a UTF-8 text file.",
-            input_schema={"type": "object", "required": ["path", "old", "new"]},
+            input_schema={
+                "type": "object",
+                "required": ["path", "old", "new"],
+                "properties": {
+                    "path": {"type": "string", "description": "Path to the file to edit."},
+                    "old": {"type": "string", "description": "Exact text to find and replace (must be unique in the file)."},
+                    "new": {"type": "string", "description": "Replacement text."},
+                },
+            },
             output_schema={"type": "object"},
             effect=ToolEffect.SIDE_EFFECT,
+            available_to=("main", "general"),
         ),
         _edit,
     )
@@ -54,9 +83,17 @@ def register_builtin_file_tools(registry: ToolRegistry) -> None:
         ToolDefinition(
             name="write",
             description="Write a full UTF-8 text file.",
-            input_schema={"type": "object", "required": ["path", "content"]},
+            input_schema={
+                "type": "object",
+                "required": ["path", "content"],
+                "properties": {
+                    "path": {"type": "string", "description": "Path to write the file to (parent directories are created as needed)."},
+                    "content": {"type": "string", "description": "Full file content to write."},
+                },
+            },
             output_schema={"type": "object"},
             effect=ToolEffect.SIDE_EFFECT,
+            available_to=("main", "general"),
         ),
         _write,
     )
@@ -67,7 +104,15 @@ def register_builtin_process_tools(registry: ToolRegistry) -> None:
         ToolDefinition(
             name="bash",
             description="Run a shell command in a working directory.",
-            input_schema={"type": "object", "required": ["cmd"]},
+            input_schema={
+                "type": "object",
+                "required": ["cmd"],
+                "properties": {
+                    "cmd": {"type": "string", "description": "Shell command to execute."},
+                    "cwd": {"type": "string", "description": "Working directory (default: current directory)."},
+                    "timeout_seconds": {"type": "number", "description": "Timeout in seconds (default: 30)."},
+                },
+            },
             output_schema={"type": "object"},
             effect=ToolEffect.SIDE_EFFECT,
         ),
@@ -78,14 +123,26 @@ def register_builtin_process_tools(registry: ToolRegistry) -> None:
 def register_builtin_skill_tools(registry: ToolRegistry, *, skill_root: str | Path) -> None:
     store = SkillStore(skill_root)
 
-    def skill_handler(args: dict[str, Any]) -> ToolResult:
+    def skill_handler(args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
+        _ = tool_context
         return _skill(args, store=store)
 
     registry.register(
         ToolDefinition(
             name="skill",
             description="List visible skills or load a full SKILL.md by name.",
-            input_schema={"type": "object", "required": ["action"]},
+            input_schema={
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "load"],
+                        "description": "Action to perform: 'list' to see available skills, 'load' to read a specific skill's full content.",
+                    },
+                    "name": {"type": "string", "description": "Skill name to load (required when action='load')."},
+                },
+            },
             output_schema={"type": "object"},
             effect=ToolEffect.READONLY,
         ),
@@ -116,20 +173,23 @@ def register_builtin_task_tool(registry: ToolRegistry) -> None:
     )
 
 
-def _read(args: dict[str, Any]) -> ToolResult:
+def _read(args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
+    _ = tool_context
     path = Path(str(args["path"]))
     content = path.read_text(encoding="utf-8")
     return ToolResult(ok=True, content=content, data={"path": str(path), "size": len(content)})
 
 
-def _glob(args: dict[str, Any]) -> ToolResult:
+def _glob(args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
+    _ = tool_context
     root = Path(str(args.get("path", ".")))
     pattern = str(args["pattern"])
     matches = sorted(str(path) for path in root.glob(pattern))
     return ToolResult(ok=True, content="\n".join(matches), data={"matches": matches})
 
 
-def _grep(args: dict[str, Any]) -> ToolResult:
+def _grep(args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
+    _ = tool_context
     root = Path(str(args["path"]))
     pattern = re.compile(str(args["pattern"]))
     paths = [root] if root.is_file() else [path for path in root.rglob("*") if path.is_file()]
@@ -147,7 +207,8 @@ def _grep(args: dict[str, Any]) -> ToolResult:
     return ToolResult(ok=True, content="\n".join(match["text"] for match in matches), data={"matches": matches})
 
 
-def _edit(args: dict[str, Any]) -> ToolResult:
+def _edit(args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
+    _ = tool_context
     path = Path(str(args["path"]))
     old = str(args["old"])
     new = str(args["new"])
@@ -159,7 +220,8 @@ def _edit(args: dict[str, Any]) -> ToolResult:
     return ToolResult(ok=True, data={"path": str(path), "replacements": 1})
 
 
-def _write(args: dict[str, Any]) -> ToolResult:
+def _write(args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
+    _ = tool_context
     path = Path(str(args["path"]))
     content = str(args["content"])
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,7 +229,8 @@ def _write(args: dict[str, Any]) -> ToolResult:
     return ToolResult(ok=True, data={"path": str(path), "size": len(content)})
 
 
-def _bash(args: dict[str, Any]) -> ToolResult:
+def _bash(args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
+    _ = tool_context
     cmd = str(args["cmd"])
     cwd = Path(str(args.get("cwd", ".")))
     timeout_seconds = float(args.get("timeout_seconds", 30))
@@ -221,6 +284,7 @@ def _skill(args: dict[str, Any], *, store: SkillStore) -> ToolResult:
     return ToolResult(ok=False, error=f"Unknown skill action: {action}")
 
 
-def _task_placeholder(args: dict[str, Any]) -> ToolResult:
+def _task_placeholder(args: dict[str, Any], tool_context: ToolContext | None = None) -> ToolResult:
+    _ = tool_context
     _ = args
     return ToolResult(ok=False, error="task is handled by AgentLoop")

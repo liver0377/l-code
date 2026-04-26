@@ -18,7 +18,7 @@ class TraceSpan:
     parent_span_id: str | None
     name: str
     attributes: dict[str, Any]
-    otel_span: Span
+    otel_span: Span | None = None
     status: str = "running"
 
 
@@ -126,19 +126,32 @@ class TraceManager:
         name: str,
         attributes: dict[str, Any] | None = None,
     ) -> None:
-        self._spans[span_id].otel_span.add_event(name, attributes=attributes or {})
+        span = self._spans.get(span_id)
+        if span is None or span.otel_span is None:
+            return
+        span.otel_span.add_event(name, attributes=attributes or {})
+
+    def set_attributes(self, span_id: str, attributes: dict[str, Any]) -> None:
+        span = self._spans.get(span_id)
+        if span is None:
+            return
+        for key, value in attributes.items():
+            if span.otel_span is not None:
+                span.otel_span.set_attribute(key, value)
+            span.attributes[key] = value
 
     def has_span(self, span_id: str) -> bool:
         return span_id in self._spans
 
     def end_span(self, span_id: str, *, status: str) -> None:
-        span = self._spans[span_id]
-        if span.status != "running":
+        span = self._spans.get(span_id)
+        if span is None or span.status != "running":
             return
         span.status = status
-        status_code = StatusCode.OK if status == "completed" else StatusCode.ERROR
-        span.otel_span.set_status(Status(status_code))
-        span.otel_span.end()
+        status_code = StatusCode.OK if status in {"completed", "cancelled"} else StatusCode.ERROR
+        if span.otel_span is not None:
+            span.otel_span.set_status(Status(status_code))
+            span.otel_span.end()
 
     def flush(self) -> None:
         self._provider.force_flush()
