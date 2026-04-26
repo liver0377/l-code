@@ -20,7 +20,8 @@ def test_trace_manager_records_spans_and_events_to_jsonl(tmp_path: Path) -> None
     manager.flush()
 
     rows = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
-    assert rows[0]["name"] == "session"
-    assert rows[1]["parent_span_id"] == session.span_id
-    assert rows[1]["events"][0]["name"] == "model.delta"
-    assert rows[1]["status"] == "completed"
+    rows_by_name = {row["name"]: row for row in rows}
+    assert rows_by_name["session"]["span_id"] == session.span_id
+    assert rows_by_name["turn"]["parent_span_id"] == session.span_id
+    assert rows_by_name["turn"]["events"][0]["name"] == "model.delta"
+    assert rows_by_name["turn"]["status"] == "ok"

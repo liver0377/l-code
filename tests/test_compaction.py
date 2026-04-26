@@ -1,10 +1,10 @@
 from pathlib import Path
 
 from lcode.agent import AgentLoop
-from lcode.compaction import CompactionPolicy
-from lcode.model_client import EchoModelClient
+from lcode.agent.sessions import AgentType, SessionStore
+from lcode.context.compaction import CompactionPolicy
 from lcode.models import ModelProfile
-from lcode.sessions import AgentType, SessionStore
+from lcode.models.client import EchoModelClient
 from lcode.skills import SkillStore
 from lcode.tools.base import ToolRegistry
 

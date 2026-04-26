@@ -4,8 +4,8 @@ import argparse
 from pathlib import Path
 
 from lcode import __version__
-from lcode.runtime import ServerRuntime
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
+from lcode.service.runtime import ServerRuntime
 
 
 def build_parser() -> argparse.ArgumentParser:

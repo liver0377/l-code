@@ -1,4 +1,4 @@
-from lcode.sessions import AgentType, SessionStatus, SessionStore
+from lcode.agent.sessions import AgentType, SessionStatus, SessionStore
 
 
 def test_root_and_child_sessions_keep_parent_relationship() -> None:

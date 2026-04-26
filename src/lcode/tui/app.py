@@ -6,11 +6,11 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, Header, Input, RichLog, Static, Tree
 
-from lcode.runtime import ThreadedServerRuntime
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
+from lcode.service.runtime import ThreadedServerRuntime
 
 
-class LCodeApp(App[None]):
+class LCodeApp(App[None]):  # type: ignore[misc]
     CSS = """
     Screen {
         layout: vertical;

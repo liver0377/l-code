@@ -1,4 +1,4 @@
-from lcode.model_client import LiteLLMModelClient, ModelEventKind, create_model_client
+from lcode.models.client import LiteLLMModelClient, ModelEventKind, create_model_client
 
 
 def test_create_model_client_defaults_to_echo() -> None:

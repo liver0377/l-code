@@ -5,10 +5,10 @@ from pathlib import Path
 from threading import Thread
 
 from lcode.agent import AgentLoop
-from lcode.model_client import create_model_client
 from lcode.models import ModelProfile
+from lcode.models.client import create_model_client
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
-from lcode.sessions import AgentType, SessionState, SessionStatus, SessionStore
+from lcode.agent.sessions import AgentType, SessionState, SessionStatus, SessionStore
 from lcode.skills import SkillStore
 from lcode.tools.base import ToolRegistry
 from lcode.tools.builtin import (

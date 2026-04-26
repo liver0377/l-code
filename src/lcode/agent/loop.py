@@ -3,12 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from lcode.compaction import CompactionPolicy, build_compaction_summary
 from lcode.context import EnvironmentInfo, SystemPromptBuilder, load_agents_memory
+from lcode.context.compaction import CompactionPolicy, build_compaction_summary
 from lcode.events import RuntimeEvent
-from lcode.model_client import ModelClient, ModelEventKind, ToolCall
 from lcode.models import ModelProfile
-from lcode.sessions import AgentType, SessionState
+from lcode.models.client import ModelClient, ModelEventKind, ToolCall
+from lcode.agent.sessions import AgentType, SessionState
 from lcode.skills import SkillStore
 from lcode.tools.base import ToolRegistry
 

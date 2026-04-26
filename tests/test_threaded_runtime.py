@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from lcode.runtime import ThreadedServerRuntime
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
+from lcode.service.runtime import ThreadedServerRuntime
 
 
 def test_threaded_runtime_processes_commands(tmp_path: Path) -> None:

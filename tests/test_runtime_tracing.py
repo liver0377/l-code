@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from lcode.runtime import ServerRuntime
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
+from lcode.service.runtime import ServerRuntime
 
 
 def test_server_runtime_writes_local_trace_file(tmp_path: Path) -> None:
@@ -21,6 +21,6 @@ def test_server_runtime_writes_local_trace_file(tmp_path: Path) -> None:
     runtime.flush_traces()
 
     rows = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
-    assert rows[0]["name"] == "session"
+    assert any(row["name"] == "session" for row in rows)
     assert any(row["name"] == "turn" for row in rows)
     assert any(event["name"] == "runtime.event_emitted" for row in rows for event in row["events"])

@@ -1,9 +1,9 @@
 from pathlib import Path
 
 from lcode.agent import AgentLoop
-from lcode.model_client import ModelEvent, ModelEventKind, ScriptedModelClient, ToolCall
+from lcode.agent.sessions import AgentType, SessionStore
 from lcode.models import ModelProfile
-from lcode.sessions import AgentType, SessionStore
+from lcode.models.client import ModelEvent, ModelEventKind, ScriptedModelClient, ToolCall
 from lcode.skills import SkillStore
 from lcode.tools.base import ToolRegistry
 from lcode.tools.builtin import register_builtin_file_tools

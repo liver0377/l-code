@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from lcode.runtime import ServerRuntime
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
+from lcode.service.runtime import ServerRuntime
 
 
 def drain_events(bridge: AgentServiceBridge) -> list[str]:
