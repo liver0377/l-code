@@ -87,6 +87,46 @@ def test_agent_loop_preserves_tool_result_order_for_multiple_ready_calls(tmp_pat
     assert [entry["content"] for entry in session.tool_history] == ["first", "second"]
 
 
+def test_agent_loop_batches_consecutive_readonly_tool_starts(tmp_path: Path) -> None:
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("first", encoding="utf-8")
+    second.write_text("second", encoding="utf-8")
+    registry = ToolRegistry()
+    register_builtin_file_tools(registry)
+    store = SessionStore()
+    session = store.create_root(agent_type=AgentType.MAIN, workspace=tmp_path)
+    model = ScriptedModelClient(
+        [
+            ModelEvent(
+                kind=ModelEventKind.TOOL_CALL_READY,
+                tool_call=ToolCall(call_id="call_1", name="read", args={"path": str(first)}),
+            ),
+            ModelEvent(
+                kind=ModelEventKind.TOOL_CALL_READY,
+                tool_call=ToolCall(call_id="call_2", name="read", args={"path": str(second)}),
+            ),
+            ModelEvent(kind=ModelEventKind.MESSAGE_DELTA, delta="Done."),
+        ]
+    )
+    loop = AgentLoop(
+        model=model,
+        model_profile=ModelProfile(name="script", provider="test", provider_model_id="test/script"),
+        skills=SkillStore(tmp_path / "skills"),
+        tools=registry,
+    )
+
+    events = loop.run_turn(session=session, user_input="read both")
+    tool_events = [event.kind for event in events if event.kind.startswith("tool_call")]
+
+    assert tool_events == [
+        "tool_call_started",
+        "tool_call_started",
+        "tool_call_completed",
+        "tool_call_completed",
+    ]
+
+
 def test_agent_loop_task_tool_creates_child_session(tmp_path: Path) -> None:
     registry = ToolRegistry()
     store = SessionStore()

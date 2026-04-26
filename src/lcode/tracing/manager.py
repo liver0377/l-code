@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -65,18 +66,33 @@ class JsonlSpanExporter(SpanExporter):  # type: ignore[misc]
 
 
 class TraceManager:
-    def __init__(self, *, local_file_path: Path | None = None) -> None:
-        self.local_file_path = local_file_path
+    def __init__(self, *, exporters: list[SpanExporter] | None = None) -> None:
         self._provider = TracerProvider()
-        self._exporter = JsonlSpanExporter(local_file_path) if local_file_path is not None else None
-        if self._exporter is not None:
-            self._provider.add_span_processor(SimpleSpanProcessor(self._exporter))
+        self._exporters = exporters or []
+        for exporter in self._exporters:
+            self._provider.add_span_processor(SimpleSpanProcessor(exporter))
         self._tracer = self._provider.get_tracer("lcode")
         self._spans: dict[str, TraceSpan] = {}
 
     @classmethod
     def local_file(cls, path: str | Path) -> TraceManager:
-        return cls(local_file_path=Path(path))
+        return cls(exporters=[JsonlSpanExporter(Path(path))])
+
+    @classmethod
+    def with_exporters(
+        cls,
+        *,
+        local_file_path: str | Path | None = None,
+        otlp_endpoint: str | None = None,
+        otlp_exporter_factory: Callable[[str], SpanExporter] | None = None,
+    ) -> TraceManager:
+        exporters: list[SpanExporter] = []
+        if local_file_path is not None:
+            exporters.append(JsonlSpanExporter(Path(local_file_path)))
+        if otlp_endpoint:
+            factory = otlp_exporter_factory or _create_otlp_http_exporter
+            exporters.append(factory(otlp_endpoint))
+        return cls(exporters=exporters)
 
     def start_span(
         self,
@@ -112,6 +128,9 @@ class TraceManager:
     ) -> None:
         self._spans[span_id].otel_span.add_event(name, attributes=attributes or {})
 
+    def has_span(self, span_id: str) -> bool:
+        return span_id in self._spans
+
     def end_span(self, span_id: str, *, status: str) -> None:
         span = self._spans[span_id]
         if span.status != "running":
@@ -123,3 +142,9 @@ class TraceManager:
 
     def flush(self) -> None:
         self._provider.force_flush()
+
+
+def _create_otlp_http_exporter(endpoint: str) -> SpanExporter:
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+    return OTLPSpanExporter(endpoint=endpoint)

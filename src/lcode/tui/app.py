@@ -41,7 +41,13 @@ class LCodeApp(App[None]):  # type: ignore[misc]
 
     BINDINGS = [("ctrl+c", "quit", "Quit")]
 
-    def __init__(self, *, workspace: Path, provider_model_id: str = "local/echo") -> None:
+    def __init__(
+        self,
+        *,
+        workspace: Path,
+        provider_model_id: str = "local/echo",
+        otlp_endpoint: str | None = None,
+    ) -> None:
         super().__init__()
         self.workspace = workspace
         self.provider_model_id = provider_model_id
@@ -51,6 +57,7 @@ class LCodeApp(App[None]):  # type: ignore[misc]
             bridge=self.bridge,
             workspace=workspace,
             provider_model_id=provider_model_id,
+            otlp_endpoint=otlp_endpoint,
         )
         self.root_session_id: str | None = None
 
@@ -110,5 +117,10 @@ class LCodeApp(App[None]):  # type: ignore[misc]
                 transcript.write(f"[dim]{event.kind}[/]")
 
 
-def run_tui(*, workspace: Path, provider_model_id: str = "local/echo") -> None:
-    LCodeApp(workspace=workspace, provider_model_id=provider_model_id).run()
+def run_tui(
+    *,
+    workspace: Path,
+    provider_model_id: str = "local/echo",
+    otlp_endpoint: str | None = None,
+) -> None:
+    LCodeApp(workspace=workspace, provider_model_id=provider_model_id, otlp_endpoint=otlp_endpoint).run()
