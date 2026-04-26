@@ -41,12 +41,17 @@ class LCodeApp(App[None]):
 
     BINDINGS = [("ctrl+c", "quit", "Quit")]
 
-    def __init__(self, *, workspace: Path) -> None:
+    def __init__(self, *, workspace: Path, provider_model_id: str = "local/echo") -> None:
         super().__init__()
         self.workspace = workspace
+        self.provider_model_id = provider_model_id
         self.title = "L-code"
         self.bridge = AgentServiceBridge()
-        self.server = ThreadedServerRuntime(bridge=self.bridge, workspace=workspace)
+        self.server = ThreadedServerRuntime(
+            bridge=self.bridge,
+            workspace=workspace,
+            provider_model_id=provider_model_id,
+        )
         self.root_session_id: str | None = None
 
     def compose(self) -> ComposeResult:
@@ -54,7 +59,10 @@ class LCodeApp(App[None]):
         with Horizontal(id="body"):
             yield Tree("sessions", id="sessions")
             with Vertical(id="main"):
-                yield Static(f"Workspace: {self.workspace}", id="workspace")
+                yield Static(
+                    f"Workspace: {self.workspace} | Model: {self.provider_model_id}",
+                    id="workspace",
+                )
                 yield RichLog(id="transcript", wrap=True, markup=True)
                 yield Input(placeholder="Type a message and press Enter", id="input")
         yield Footer()
@@ -102,5 +110,5 @@ class LCodeApp(App[None]):
                 transcript.write(f"[dim]{event.kind}[/]")
 
 
-def run_tui(*, workspace: Path) -> None:
-    LCodeApp(workspace=workspace).run()
+def run_tui(*, workspace: Path, provider_model_id: str = "local/echo") -> None:
+    LCodeApp(workspace=workspace, provider_model_id=provider_model_id).run()

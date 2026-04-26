@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Thread
 
 from lcode.agent import AgentLoop
-from lcode.model_client import EchoModelClient
+from lcode.model_client import create_model_client
 from lcode.models import ModelProfile
 from lcode.service import AgentCommand, AgentServiceBridge, CommandKind
 from lcode.sessions import AgentType, SessionState, SessionStatus, SessionStore
@@ -26,6 +26,7 @@ class ServerRuntime:
         bridge: AgentServiceBridge,
         workspace: str | Path,
         trace_path: str | Path | None = None,
+        provider_model_id: str = "local/echo",
     ) -> None:
         self.bridge = bridge
         self.workspace = Path(workspace)
@@ -41,11 +42,11 @@ class ServerRuntime:
         register_builtin_process_tools(self.tools)
         register_builtin_skill_tools(self.tools, skill_root=self.workspace / "skills")
         self.agent_loop = AgentLoop(
-            model=EchoModelClient(),
+            model=create_model_client(provider_model_id=provider_model_id),
             model_profile=ModelProfile(
-                name="Echo",
-                provider="local",
-                provider_model_id="local/echo",
+                name=provider_model_id,
+                provider=provider_model_id.split("/", 1)[0],
+                provider_model_id=provider_model_id,
                 context_window=8192,
             ),
             skills=SkillStore(self.workspace / "skills"),
@@ -133,9 +134,19 @@ class ServerRuntime:
 
 
 class ThreadedServerRuntime:
-    def __init__(self, *, bridge: AgentServiceBridge, workspace: str | Path) -> None:
+    def __init__(
+        self,
+        *,
+        bridge: AgentServiceBridge,
+        workspace: str | Path,
+        provider_model_id: str = "local/echo",
+    ) -> None:
         self.bridge = bridge
-        self.runtime = ServerRuntime(bridge=bridge, workspace=workspace)
+        self.runtime = ServerRuntime(
+            bridge=bridge,
+            workspace=workspace,
+            provider_model_id=provider_model_id,
+        )
         self._thread = Thread(target=self._run, name="lcode-server", daemon=True)
 
     def start(self) -> None:
